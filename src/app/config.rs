@@ -1,7 +1,7 @@
 use crate::app::{App, Sound, config::filter::AudioFilter};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{read_to_string, write},
+    fs::{create_dir_all, read_to_string, write},
     io::ErrorKind,
     path::PathBuf,
 };
@@ -85,12 +85,19 @@ impl App {
 
     pub fn save_config_result(config: &Config) {
         let contents = toml::to_string(config).unwrap();
+        create_dir_all(Self::config_dir()).unwrap();
         write(Self::config_file(), contents).unwrap();
     }
 
-    fn config_file() -> PathBuf {
+    fn config_dir() -> PathBuf {
         let mut dir = dirs::config_dir().unwrap();
-        dir.push("keysounds/config.toml");
+        dir.push("keysounds");
+        dir
+    }
+
+    fn config_file() -> PathBuf {
+        let mut dir = Self::config_dir();
+        dir.push("config.toml");
         dir
     }
 }
