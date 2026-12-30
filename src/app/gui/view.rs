@@ -12,6 +12,7 @@ mod filter_presets;
 mod filter_properties;
 mod max_content_column;
 mod overlay;
+mod seek_bar;
 mod settings;
 mod sounds;
 pub mod theme;
@@ -101,10 +102,13 @@ impl App {
                         .on_press(Message::StopSound)
                         .style(theme::button_stop)
                         .into(),
-                    progress_bar(0.0..=1.0, progress)
-                        .length(Length::Fill)
-                        .girth(32)
-                        .into(),
+                    seek_bar::SeekBar::new(
+                        progress_bar(0.0..=1.0, progress)
+                            .length(Length::Fill)
+                            .girth(32),
+                        Message::SeekSound,
+                    )
+                    .into(),
                 ])
                 .spacing(4)
                 .into(),

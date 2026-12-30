@@ -31,6 +31,7 @@ pub enum Message {
     ChangePage(Page),
     PlaySound(usize),
     StopSound,
+    SeekSound(f32),
     SearchInput(String),
     SearchSubmit,
     // Filter Chain
@@ -92,6 +93,20 @@ impl App {
             Message::StopSound => {
                 *self.decoder.lock().unwrap() = None;
                 self.playing_sound = None;
+            }
+            Message::SeekSound(progress) => {
+                if let Some(playing_sound) = &self.playing_sound {
+                    let target = playing_sound
+                        .duration
+                        .mul_f64(progress.clamp(0.0, 1.0) as f64);
+
+                    if let Some(decoder) = self.decoder.lock().unwrap().as_mut()
+                        && decoder.seek(target)
+                    {
+                        let nanos = u64::try_from(target.as_nanos()).unwrap_or(u64::MAX);
+                        self.decoder_pos.store(nanos, Ordering::Relaxed);
+                    }
+                }
             }
             Message::SearchInput(input) => self.search = input,
             Message::SearchSubmit => {

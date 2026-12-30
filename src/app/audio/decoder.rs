@@ -24,6 +24,7 @@ pub struct AudioDecoder {
     current_packet_offset: usize,
     format: Box<dyn FormatReader>,
     total_duration: Option<Duration>,
+    time_base: Option<units::TimeBase>,
     buffer: Vec<f32>,
     spec: AudioSpec,
     counted_samples: usize,
@@ -97,7 +98,7 @@ impl AudioDecoder {
         Some(())
     }
 
-    pub fn seek(&mut self, pos: Duration) {
+    pub fn seek(&mut self, pos: Duration) -> bool {
         let mut target = pos;
         if let Some(total_duration) = self.total_duration
             && target > total_duration
@@ -105,33 +106,47 @@ impl AudioDecoder {
             target = total_duration;
         }
 
-        let active_channel = self.current_packet_offset % self.spec.channels().count();
-
-        let _ = self.format.seek(
-            SeekMode::Coarse,
+        let Ok(seeked) = self.format.seek(
+            SeekMode::Accurate,
             SeekTo::Time {
-                time: symphonia::core::units::Time::try_new(
-                    target.as_secs() as i64,
-                    target.subsec_nanos(),
-                )
-                .unwrap(),
+                time: units::Time::try_new(target.as_secs() as i64, target.subsec_nanos()).unwrap(),
                 track_id: None,
             },
-        );
+        ) else {
+            return false;
+        };
+
+        let skipped_secs = self
+            .time_base
+            .and_then(|time_base| time_base.calc_time(seeked.actual_ts))
+            .map(|actual| (target.as_secs_f64() - actual.as_secs_f64()).max(0.0))
+            .unwrap_or(0.0);
+
+        let skip_frames = (skipped_secs * self.spec.rate() as f64).round() as usize;
 
         self.decoder.reset();
         self.current_packet_offset = usize::MAX;
+        self.buffer.clear();
         self.pos = 0.0;
         self.a_idx = 0;
         self.out_ch = 0;
+        self.a = [0.0; 2];
+        self.b = [0.0; 2];
+        self.out_pair = [0.0; 2];
         self.previous_mono_sample = None;
+
+        for _ in 0..skip_frames {
+            if self.skip_raw_frame().is_none() {
+                break;
+            }
+        }
 
         self.a = self.read_raw_frame().unwrap_or([0.0; 2]);
         self.b = self.read_raw_frame().unwrap_or([0.0; 2]);
 
-        for _ in 0..active_channel {
-            self.next_sample();
-        }
+        self.counted_samples = (target.as_secs_f64() * self.target_sr as f64 * 2.0) as usize;
+
+        true
     }
 
     pub fn pos_nanos(&self) -> u64 {
@@ -235,9 +250,9 @@ impl AudioDecoder {
             .make_audio_decoder(audio_params, &Default::default())
             .unwrap();
 
+        let time_base = default_track.time_base;
         let total_duration =
-            default_track
-                .time_base
+            time_base
                 .zip(default_track.num_frames)
                 .map(|(time_base, n_frames)| {
                     let time = time_base
@@ -280,6 +295,7 @@ impl AudioDecoder {
             current_packet_offset: 0,
             format,
             total_duration,
+            time_base,
             buffer,
             spec,
             counted_samples: 0,
